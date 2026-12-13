@@ -9,7 +9,7 @@ import getpass
 import shlex
 from pathlib import Path
 
-from toolkit import documents, ebook, images, markdown, pdf, upscale
+from toolkit import documents, ebook, images, markdown, media, pdf, upscale
 from toolkit.pages import parse_page_ranges
 
 BOLD, DIM, GREEN, RED, YELLOW, RESET = (
@@ -473,6 +473,43 @@ def t_text():
     save(ask_output(src.with_suffix(".pdf")), documents.text_to_pdf(src.read_bytes(), size, mono))
 
 
+def t_audio():
+    info("Works with any size: the video is streamed from disk, never loaded into memory.")
+    files = ask_files("Video (or a folder of videos)", media.VIDEO_EXTS)
+    info("original = keep the audio exactly as it is (instant, no quality loss)")
+    fmt = ask_choice("Audio format", ["mp3", "original", "m4a", "wav", "flac", "ogg", "opus"], "mp3")
+    bitrate = "192k"
+    if fmt in ("mp3", "m4a", "ogg", "opus"):
+        bitrate = ask_choice("Quality", media.BITRATES, "192k")
+    start = end = None
+    if ask_yes("Only part of the video? (trim)", False):
+        start = ask("  Start", hint="e.g. 1:30, Enter = beginning") or None
+        end = ask("  End", hint="e.g. 1:02:00, Enter = end") or None
+    mono = ask_yes("Mono? (smaller, fine for speech)", False)
+
+    for i, src in enumerate(files, 1):
+        ext = media.output_ext(fmt, media.probe(src)["audio_codec"])
+        dst = src.with_suffix(ext)
+        if len(files) == 1:
+            dst = ask_output(dst)
+        elif dst.exists():
+            dst = sibling(src, "_audio", ext)
+        label = f"[{i}/{len(files)}] {src.name}" if len(files) > 1 else src.name
+
+        def show(frac, label=label):
+            print(f"\r  {label}  {'█' * int(frac * 30):<30} {frac:>4.0%}", end="", flush=True)
+
+        try:
+            media.extract_audio(src, dst, fmt, bitrate, start, end, mono, show)
+            print()
+            print(f"{GREEN}✓ Saved {dst} ({dst.stat().st_size / 1024 / 1024:.1f} MB){RESET}")
+        except (ValueError, RuntimeError) as e:
+            print()
+            warn(f"{src.name}: {e}")
+            if len(files) == 1:
+                return
+
+
 MENU = [
     ("PDF · Organize", [
         ("Merge PDFs", "join several PDFs, choose pages from each", t_merge),
@@ -502,6 +539,9 @@ MENU = [
         ("Convert format", "HEIC/PNG/WEBP/JPG/ICO/... to another", t_img_convert),
         ("Remove metadata", "strip GPS location & camera info", t_strip),
         ("AI upscale", "optional, needs PyTorch", t_upscale),
+    ]),
+    ("Video & audio", [
+        ("Video to audio", "MP3/M4A/WAV/... from any size video", t_audio),
     ]),
     ("Convert to PDF", [
         ("Word / PowerPoint / Excel", "optional, needs LibreOffice", t_office),

@@ -9,7 +9,7 @@ import getpass
 import sys
 from pathlib import Path
 
-from toolkit import documents, ebook, images, markdown, pdf
+from toolkit import documents, ebook, images, markdown, media, pdf
 
 
 def read(path: str) -> bytes:
@@ -191,6 +191,40 @@ def cmd_md(a):
           markdown.markdown_to_pdf(read(a.input), toc=not a.no_toc, main_font=a.font))
 
 
+# ------------------------------------------------------- video & audio
+def cmd_audio(a):
+    """Video(s) -> audio. Inputs may be files or folders. Streams from disk: any size."""
+    files = []
+    for item in a.inputs:
+        p = Path(item).expanduser()
+        if p.is_dir():
+            files += sorted(f for f in p.iterdir() if f.suffix.lower() in media.VIDEO_EXTS)
+        elif p.is_file():
+            files.append(p)
+        else:
+            sys.exit(f"File not found: {item}")
+    if not files:
+        sys.exit("No video files found")
+    if a.output and len(files) > 1:
+        sys.exit("-o only works with a single input; use --outdir for several")
+
+    for i, src in enumerate(files, 1):
+        ext = media.output_ext(a.format, media.probe(src)["audio_codec"])
+        dst = Path(a.output) if a.output else \
+            (Path(a.outdir) if a.outdir else src.parent) / f"{src.stem}{ext}"
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        label = f"[{i}/{len(files)}] {src.name}" if len(files) > 1 else src.name
+
+        def show(frac, label=label):
+            bar = "█" * int(frac * 30)
+            print(f"\r{label}  {bar:<30} {frac:>4.0%}", end="", flush=True)
+
+        media.extract_audio(src, dst, a.format, a.bitrate, a.start, a.end, a.mono, show)
+        print()
+        write_msg = f"Saved {dst} ({dst.stat().st_size / 1024 / 1024:.1f} MB)"
+        print(write_msg)
+
+
 # ----------------------------------------------------------------- parser
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
@@ -261,6 +295,16 @@ def build_parser() -> argparse.ArgumentParser:
     cmd("strip", cmd_strip, "Remove EXIF/GPS metadata from a photo")
     cmd("upscale", cmd_upscale, "AI upscale (optional, needs PyTorch)") \
         .add_argument("--scale", type=int, choices=[2, 4, 8], default=4)
+
+    # Video & audio
+    s = cmd("audio", cmd_audio, "Extract audio from video files or folders (any size)", "many")
+    s.add_argument("--format", choices=["original", *media.FORMATS], default="mp3",
+                   help="'original' copies the audio without re-encoding (instant)")
+    s.add_argument("--bitrate", choices=media.BITRATES, default="192k")
+    s.add_argument("--start", help="trim start, e.g. 1:30")
+    s.add_argument("--end", help="trim end, e.g. 1:02:00")
+    s.add_argument("--mono", action="store_true")
+    s.add_argument("--outdir")
 
     # To PDF
     cmd("office", cmd_office, "Word/PowerPoint/Excel to PDF (needs LibreOffice)")

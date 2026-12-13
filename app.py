@@ -5,13 +5,15 @@ never stored or uploaded anywhere.
 """
 
 import io
+import shutil
+import tempfile
 import zipfile
 from pathlib import Path
 
 import streamlit as st
 from PIL import Image
 
-from toolkit import documents, ebook, images, markdown, pdf, upscale
+from toolkit import documents, ebook, images, markdown, media, pdf, upscale
 
 st.set_page_config(page_title="Doc Toolkit", page_icon="📄", layout="centered")
 
@@ -366,6 +368,90 @@ def t_upscale():
             download(data, f"{stem(f)}_x{scale}.png", "image/png")
 
 
+# ----------------------------------------------------------- Video & audio
+def t_video_audio():
+    mode = st.radio("Video source", ["Path on this computer (any size)", "Upload (up to 500 MB)"],
+                    horizontal=True,
+                    help="Paths skip the browser upload, so even multi-GB files work instantly.")
+    sources: list[Path] = []
+    upload = None
+    if mode.startswith("Path"):
+        raw = st.text_input("Video file or folder path",
+                            placeholder="/Users/you/Movies/video.mp4  or  /Users/you/Movies",
+                            help="Tip: in Finder, right-click a file, hold Option and "
+                                 "choose 'Copy … as Pathname'.").strip().strip("'\"")
+        if raw:
+            p = Path(raw).expanduser()
+            if p.is_dir():
+                sources = sorted(f for f in p.iterdir() if f.suffix.lower() in media.VIDEO_EXTS)
+                st.caption(f"{len(sources)} videos found" if sources else "No videos in that folder")
+            elif p.is_file():
+                sources = [p]
+            else:
+                st.error("Can't find that file or folder")
+    else:
+        upload = st.file_uploader("Video", type=[e.lstrip(".") for e in media.VIDEO_EXTS])
+
+    if len(sources) == 1:
+        try:
+            info = media.probe(sources[0])
+            st.caption(f"Length {media.fmt_time(info['duration'] or 0)} · audio: "
+                       f"{info['audio_codec'] or 'none'} · "
+                       f"{sources[0].stat().st_size / 1024 / 1024:.0f} MB")
+        except ValueError as e:
+            st.error(str(e))
+            sources = []
+
+    c1, c2 = st.columns(2)
+    fmt = c1.selectbox("Audio format", ["mp3", "original", "m4a", "wav", "flac", "ogg", "opus"],
+                       format_func=lambda f: "original (instant, no quality loss)"
+                       if f == "original" else f.upper())
+    bitrate = c2.select_slider("Quality", media.BITRATES, value="192k",
+                               disabled=fmt in ("original", "wav", "flac"))
+    with st.expander("Trim & options"):
+        c3, c4 = st.columns(2)
+        start = c3.text_input("Start", placeholder="0:00", help="e.g. 90, 1:30 or 1:02:30")
+        end = c4.text_input("End", placeholder="end")
+        mono = st.toggle("Mono (smaller, fine for speech)")
+
+    if not go("Extract audio", sources or upload):
+        return
+    bar = st.progress(0.0, text="Starting...")
+
+    def convert(src: Path, dst: Path, label: str):
+        media.extract_audio(src, dst, fmt, bitrate, start or None, end or None, mono,
+                            lambda f: bar.progress(f, text=f"{label} · {f:.0%}"))
+
+    try:
+        if upload:  # write the upload to a temp file so ffmpeg can stream it
+            with tempfile.TemporaryDirectory() as tmp:
+                src = Path(tmp) / Path(upload.name).name
+                with open(src, "wb") as out:
+                    shutil.copyfileobj(upload, out)
+                ext = media.output_ext(fmt, media.probe(src)["audio_codec"])
+                dst = src.with_name(f"{stem(upload)}_audio{ext}")
+                convert(src, dst, upload.name)
+                download(dst.read_bytes(), f"{stem(upload)}{ext}", "audio/mpeg")
+        else:
+            done = []
+            for i, src in enumerate(sources, 1):
+                ext = media.output_ext(fmt, media.probe(src)["audio_codec"])
+                dst = src.with_suffix(ext)
+                if dst.exists():
+                    dst = src.with_name(f"{src.stem}_audio{ext}")
+                convert(src, dst, f"[{i}/{len(sources)}] {src.name}")
+                done.append(dst)
+            st.success("Saved next to the original:\n\n" +
+                       "\n".join(f"- `{d}` ({d.stat().st_size / 1024 / 1024:.1f} MB)" for d in done))
+            if len(done) == 1 and done[0].stat().st_size < 200 * 1024 * 1024:
+                st.download_button(f"⬇ Download {done[0].name}", done[0].read_bytes(),
+                                   file_name=done[0].name, mime="audio/mpeg")
+        bar.progress(1.0, text="Done")
+    except (ValueError, RuntimeError) as e:
+        bar.empty()
+        st.error(str(e))
+
+
 # ----------------------------------------------------------- Convert to PDF
 def t_office():
     ok = documents.office_available()
@@ -453,6 +539,9 @@ TOOLS = {
         (t_strip, "Remove metadata", "🕵️", "Strip GPS location and camera info from photos."),
         (t_upscale, "AI upscale", "✨", "Make small images bigger and sharper (optional)."),
     ],
+    "Video & audio": [
+        (t_video_audio, "Video to audio", "🎵", "Extract MP3/M4A/WAV/... from videos of any size."),
+    ],
     "Convert to PDF": [
         (t_office, "Word / PowerPoint / Excel", "📘", "Office documents to PDF (needs LibreOffice)."),
         (t_epub, "EPUB ebook", "📚", "Ebook to a clean, printable PDF."),
@@ -475,7 +564,7 @@ PAGES = {section: [make_page(*t) for t in tools] for section, tools in TOOLS.ite
 
 def home():
     st.title("📄 Doc Toolkit")
-    st.write("**25 local tools** for PDFs, images and documents. "
+    st.write(f"**{sum(map(len, TOOLS.values()))} local tools** for PDFs, images and documents. "
              "Files are processed on your computer and never uploaded anywhere.")
     for section, tools in TOOLS.items():
         st.subheader(section)
