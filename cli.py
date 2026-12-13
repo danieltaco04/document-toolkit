@@ -5,6 +5,7 @@
 """
 
 import argparse
+import getpass
 import sys
 from pathlib import Path
 
@@ -93,12 +94,22 @@ def cmd_rebuild(a):
     write(out_path(a, a.input, "_printable"), pdf.rebuild(read(a.input)))
 
 
+def ask_password(confirm: bool = False) -> str:
+    """Prompt with hidden typing, so the password never lands in shell history."""
+    pw = getpass.getpass("Password: ")
+    if confirm and getpass.getpass("Repeat password: ") != pw:
+        sys.exit("Passwords didn't match")
+    return pw
+
+
 def cmd_lock(a):
-    write(out_path(a, a.input, "_locked"), pdf.lock(read(a.input), a.password))
+    data = read(a.input)
+    write(out_path(a, a.input, "_locked"), pdf.lock(data, a.password or ask_password(True)))
 
 
 def cmd_unlock(a):
-    write(out_path(a, a.input, "_unlocked"), pdf.unlock(read(a.input), a.password))
+    data = read(a.input)
+    write(out_path(a, a.input, "_unlocked"), pdf.unlock(data, a.password or ask_password()))
 
 
 def cmd_info(a):
@@ -223,8 +234,8 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--height", type=float, default=75, help="points (72 = 1 inch)")
     s.add_argument("--position", choices=["top", "bottom"], default="top")
     cmd("rebuild", cmd_rebuild, "Redraw pages into a fresh, print-safe PDF")
-    cmd("lock", cmd_lock, "Password-protect a PDF").add_argument("--password", required=True)
-    cmd("unlock", cmd_unlock, "Remove a PDF password").add_argument("--password", required=True)
+    cmd("lock", cmd_lock, "Password-protect a PDF (asks for the password)").add_argument("--password", help="skip to be asked privately (recommended)")
+    cmd("unlock", cmd_unlock, "Remove a PDF password (asks for the password)").add_argument("--password", help="skip to be asked privately (recommended)")
     cmd("info", cmd_info, "Show pages, size, author...")
     s = cmd("to-images", cmd_to_images, "Save pages as PNG/JPG")
     s.add_argument("--format", choices=["png", "jpg"], default="png")
