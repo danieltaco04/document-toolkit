@@ -1,0 +1,9 @@
+[server]
+showEmailPrompt = false
+# Only this computer can open the app (not other devices on your Wi-Fi)
+address = "localhost"
+# Allow bigger uploads (MB), e.g. scanned PDFs
+maxUploadSize = 500
+
+[browser]
+gatherUsageStats = false

@@ -1,0 +1,4 @@
+# Optional: AI image upscaling (large download, ~2 GB with PyTorch)
+-r requirements.txt
+torch
+git+https://github.com/ai-forever/Real-ESRGAN.git

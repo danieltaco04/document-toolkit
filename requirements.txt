@@ -1,0 +1,8 @@
+pypdf[crypto]>=4.0
+PyMuPDF>=1.24
+Pillow>=10.0
+pillow-heif>=0.16
+EbookLib>=0.18
+beautifulsoup4>=4.12
+reportlab>=4.0
+streamlit>=1.35
